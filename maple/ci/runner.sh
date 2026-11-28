@@ -1,0 +1,147 @@
+#!/bin/bash
+# ONE MAPLE BUILD ON A GITHUB MAC (28 Nov 2026). Started only by hand, from a cloud session (qbank-capture tools/gh-mac.py), through
+# .github/workflows/maple-build.yml. Freddy chose this route on 28 Nov 2026: "Yes, build on GitHub" (free Mac minutes for a public
+# repo, his code kept private).
+#
+# THIS REPO AND ITS LOGS ARE PUBLIC. So this script prints only stage names, pass or fail, the build number and the zip's SHA-256.
+# Every command's own output goes to a log that is sealed (maple/ci/seal.py) to the cloud session's public key. The app code
+# arrives sealed to a key pair this run makes and keeps in its temporary folder, so nobody else can open it. No secret is used
+# here: the app is signed ad hoc, with no update feed, exactly as App/build.sh does with no keys. Codemagic signs it afterwards
+# (codemagic.yaml studying-sign-app, which takes only bytes listed in App/elsewhere.sha256 on main).
+#
+# Env: TAG (16 hex), REPLY_KEY (base64 of 32 bytes), WANT (the qbank-capture commit, 40 hex), GH_TOKEN (this run's own token).
+# Exchange, all on branch claude/project-thread-jty5xc:
+#   build/<TAG>/runner.pub      this run's public key, pushed first
+#   build/<TAG>/source.sealed   pushed by the cloud session: a tar of commits.pack (every commit of the history, no files: the
+#                               build number is the commit count) and studying.tgz (apps/studying at WANT)
+#   build/<TAG>/out.sealed      pushed last, always: the log and the tour folder, sealed to REPLY_KEY
+#   maple/Studying-<N>-unsigned.zip and .sha256   pushed when every check passed
+set -uo pipefail
+[[ "${TAG:-}" =~ ^[0-9a-f]{16}$ ]] || { echo "TAG must be 16 hex"; exit 2; }
+[[ "${WANT:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "WANT must be 40 hex"; exit 2; }
+[[ "${REPLY_KEY:-}" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "REPLY_KEY must be base64 of 32 bytes"; exit 2; }
+[ -n "${GH_TOKEN:-}" ] || { echo "no GH_TOKEN"; exit 2; }
+BR=claude/project-thread-jty5xc
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY="$RUNNER_TEMP/mb/venv/bin/python3"
+W="$RUNNER_TEMP/mb"; mkdir -p "$W/out"; chmod 700 "$W"
+LOG="$W/out/log.txt"; : > "$LOG"
+AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+unset GH_TOKEN   # the build's tests, packages and app never see the token in their environment (28 Nov review M1)
+g() { git -c http.extraheader="$AUTH" -c user.name="maple-build" -c user.email="maple-build@users.noreply.github.com" "$@"; }
+stage() { echo "== $(date -u +%H:%M:%S) $1"; echo "== $1" >> "$LOG"; }
+run() { "$@" >> "$LOG" 2>&1; }
+
+push() {   # commit what is staged in $W/x and push it; another push in between is taken in first
+  ( cd "$W/x" && run g commit -q -m "$1" ) || return 1
+  for i in 1 2 3 4 5; do
+    ( cd "$W/x" && run g pull -q --rebase origin "$BR" && run g push -q origin "HEAD:$BR" ) && return 0
+    sleep $((i * 3))
+  done
+  return 1
+}
+
+RESULT=failed
+finish() {
+  stage "seal the log and the tour for the cloud session"
+  echo "result: $RESULT" >> "$LOG"
+  [ -d "$W/src/apps/studying/App/build/tour" ] && cp -R "$W/src/apps/studying/App/build/tour" "$W/out/tour" 2>/dev/null
+  tar -C "$W" -czf "$W/out.tgz" out 2>/dev/null
+  # GitHub refuses a file over 100 MB, so a large tour keeps its text and drops its pictures (review L3)
+  if [ "$(stat -f%z "$W/out.tgz" 2>/dev/null || echo 0)" -gt 90000000 ]; then
+    echo "the tour pictures were left out: the log was too large" >> "$W/out/log.txt"
+    tar -C "$W" --exclude '*.png' --exclude '*.jpg' --exclude '*.tiff' --exclude '*spindump*' -czf "$W/out.tgz" out 2>/dev/null
+  fi
+  mkdir -p "$W/x/build/$TAG"
+  if "$PY" "$HERE/seal.py" seal "$REPLY_KEY" "$W/out.tgz" "$W/x/build/$TAG/out.sealed" 2>/dev/null; then
+    ( cd "$W/x" && run g add "build/$TAG/out.sealed" ) && push "maple build $TAG: sealed log ($RESULT)" || echo "the sealed log could not be pushed"
+  else
+    echo "the log could not be sealed"
+  fi
+  rm -rf "$W/src" "$W/runner.key" "$W/source.tar" "$W/source.sealed"
+  echo "result: $RESULT"
+  [ "$RESULT" = ok ]; exit $?
+}
+fail() { echo "   failed: $1"; echo "failed: $1" >> "$LOG"; finish; }   # the reason goes in the sealed log too
+step() { local name="$1"; shift; stage "$name"; "$@" >> "$LOG" 2>&1 || fail "$name"; }
+
+stage "tools"
+# The library that opens the app code, pinned by hash, wheels only (review L5). Hashes read from pypi.org on 28 Nov 2026.
+cat > "$W/req.txt" <<'REQ'
+cryptography==44.0.0 \
+  --hash=sha256:660cb7312a08bc38be15b696462fa7cc7cd85c3ed9c576e81f4dc4d8b2b31591 \
+  --hash=sha256:84111ad4ff3f6253820e6d3e58be2cc2a00adb29335d4cacb5ab4d4d34f2a123
+cffi==1.17.1 \
+  --hash=sha256:28b16024becceed8c6dfbc75629e27788d8a3f9030691a1dbf9821a128b22c36 \
+  --hash=sha256:8f2cdc858323644ab277e9bb925ad72ae0e67f69e804f4898c070998d50b1a67 \
+  --hash=sha256:30c5e0cb5ae493c04c8b42916e52ca38079f1b235c2f8ae5f4527b963c401caf \
+  --hash=sha256:733e99bc2df47476e3848417c5a4540522f234dfd4ef3ab7fafdf555b082ec0c \
+  --hash=sha256:0984a4925a435b1da406122d4d7968dd861c1385afe3b45ba82b750f229811e2
+pycparser==2.22 \
+  --hash=sha256:c3702b6d3dd8c7abc1afa565d7e63d53a1d0bd86cdc24edd75470f4de499cfcc
+REQ
+run python3 -m venv "$W/venv" && run "$W/venv/bin/pip" install -q --require-hashes --only-binary :all: -r "$W/req.txt" \
+  || { echo "   failed: tools ($(python3 -V 2>&1))"; exit 1; }
+PY="$W/venv/bin/python3"
+
+stage "the exchange branch"
+run g clone -q --depth 1 --branch "$BR" "https://github.com/$GITHUB_REPOSITORY" "$W/x" || { echo "   failed: clone"; exit 1; }
+mkdir -p "$W/x/build/$TAG"
+step "this run's key pair" "$PY" "$HERE/seal.py" keygen "$W/runner.key" "$W/x/build/$TAG/runner.pub"
+( cd "$W/x" && run g add "build/$TAG/runner.pub" ) && push "maple build $TAG: runner key" || fail "push the key"
+echo "runner key: $(cat "$W/x/build/$TAG/runner.pub")"
+
+stage "wait for the sealed app code (15 minutes at most)"
+got=0
+for i in $(seq 1 90); do
+  if run g -C "$W/x" fetch -q --depth 1 origin "$BR" && g -C "$W/x" cat-file -e "FETCH_HEAD:build/$TAG/source.sealed" 2>/dev/null; then
+    g -C "$W/x" show "FETCH_HEAD:build/$TAG/source.sealed" > "$W/source.sealed" && got=1 && break
+  fi
+  sleep 10
+done
+[ "$got" = 1 ] || fail "no sealed app code came"
+
+step "open the app code" "$PY" "$HERE/seal.py" open "$W/runner.key" "$W/source.sealed" "$W/source.tar"
+rm -f "$W/runner.key"
+step "unpack it" tar -C "$W" -xf "$W/source.tar" commits.pack studying.tgz
+mkdir -p "$W/src"
+step "the commits (no files) for the build number" bash -c "cd '$W/src' && git init -q && git index-pack --stdin < '$W/commits.pack' >/dev/null \
+  && git update-ref refs/heads/main '$WANT' && git symbolic-ref HEAD refs/heads/main && test \"\$(git rev-parse HEAD)\" = '$WANT' \
+  && test \"\$(git rev-parse --is-shallow-repository)\" = false && git rev-list --count HEAD >/dev/null"
+step "the app's files at that commit" tar -C "$W/src" -xzf "$W/studying.tgz"
+cd "$W/src"
+COUNT="$(git rev-list --count HEAD)"; echo "build $COUNT from ${WANT:0:12}"
+
+XC="$(ls -d /Applications/Xcode_16.4.app 2>/dev/null || ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)"
+[ -n "$XC" ] || fail "no Xcode 16 on this runner: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+echo "Xcode: $(basename "$XC")"   # codemagic.yaml pins 16.4: below Xcode 26, so the app keeps its designed look
+step "select Xcode" sudo xcode-select -s "$XC/Contents/Developer"
+export STUDYING_SWIFT_FLAGS=--disable-keychain
+step "the data layer's tests" bash -c "cd apps/studying/Core && swift test"
+step "fetch Sparkle and check it is the pinned commit" bash -c "cd apps/studying/App && swift package resolve --disable-keychain \
+  && grep -q '\"revision\" : \"eef1a539a373c1f1a320624b1130fc5de7b2e100\"' Package.resolved"
+step "build Studying.app, ad hoc signed, no feed" env -u STUDYING_SIGN_ID -u STUDYING_RELEASE -u STUDYING_FEED_URL -u STUDYING_ED_PUBLIC apps/studying/App/build.sh
+step "the app starts and shows its window" apps/studying/App/smoke.sh apps/studying/App/build/Studying.app
+stage "the screenshot tour, then 45 seconds still on each of seven screens (checked below)"
+run apps/studying/App/tour.sh apps/studying/App/build/Studying.app apps/studying/App/build/tour 45
+step "updates install, a changed or wrongly signed update is refused (throwaway keys)" apps/studying/App/update-test.sh apps/studying/App/build/Studying.app apps/studying/App/build/update-test
+SPARKLE="$(cd apps/studying/App && swift build -c release --arch arm64 --disable-keychain --show-bin-path 2>>"$LOG")/Sparkle.framework"
+step "the zip holds no question data, key file or secret" apps/studying/App/scan-zip.sh apps/studying/App/build/Studying.zip "$SPARKLE"
+step "size limits" apps/studying/App/size-check.sh apps/studying/App/build/Studying.app apps/studying/App/build/Studying.zip
+N="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' apps/studying/App/build/Studying.app/Contents/Info.plist)"
+[ "$N" = "$COUNT" ] || fail "the app says build $N, the commit count is $COUNT"
+for f in tour.end idle.end save/save.end; do
+  v="$(cat "apps/studying/App/build/tour/$f" 2>/dev/null || echo missing)"
+  echo "tour $f: $v" >> "$LOG"   # its text can name app content, so only ok or failed is public (review L1)
+  [ "$v" = ok ] && echo "tour $f: ok" || fail "tour $f"
+done
+
+stage "put the unsigned zip in this repo"
+cp apps/studying/App/build/Studying.zip "$W/x/maple/Studying-$N-unsigned.zip" 2>/dev/null || { mkdir -p "$W/x/maple" && cp apps/studying/App/build/Studying.zip "$W/x/maple/Studying-$N-unsigned.zip"; }
+SHA="$(shasum -a 256 apps/studying/App/build/Studying.zip | cut -d' ' -f1)"
+printf '%s  %s\n' "$SHA" "$WANT" > "$W/x/maple/Studying-$N-unsigned.zip.sha256"
+( cd "$W/x" && run g add "maple/Studying-$N-unsigned.zip" "maple/Studying-$N-unsigned.zip.sha256" ) && push "maple build $N (${WANT:0:12}), unsigned, every check ok" \
+  || fail "push the zip"
+echo "zip: maple/Studying-$N-unsigned.zip sha256 $SHA at $(g -C "$W/x" rev-parse HEAD)" | tee -a "$LOG"
+RESULT=ok
+finish
