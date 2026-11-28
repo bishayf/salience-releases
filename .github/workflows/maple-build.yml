@@ -1,0 +1,45 @@
+# One Maple build on a GitHub Mac, started only by hand (workflow_dispatch) from a cloud session: qbank-capture tools/gh-mac.py.
+# Freddy chose this route on 28 Nov 2026 ("Yes, build on GitHub"): a public repo gets free Mac minutes, and the app code stays
+# private because it arrives sealed to a key this run makes (maple/ci/runner.sh says how). No secret is used. Nothing here runs
+# on a push, a pull request or a schedule.
+name: maple-build
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The run's name: 16 hex"
+        required: true
+        type: string
+      reply_key:
+        description: "The cloud session's public key, base64 of 32 bytes: the log is sealed to it"
+        required: true
+        type: string
+      commit:
+        description: "The qbank-capture commit to build, 40 hex"
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: maple-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Build Maple (prints stage names only; the log is sealed)
+        env:
+          TAG: ${{ inputs.tag }}
+          REPLY_KEY: ${{ inputs.reply_key }}
+          WANT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$AUTH" clone -q --depth 1 --branch main "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/repo"
+          # The run's token can write maple/ci/ on main but never this file, so this file pins what runs (28 Nov review M1).
+          # After a change to runner.sh or seal.py, put their new SHA-256 here in the same pull request.
+          cd "$RUNNER_TEMP/repo"
+          printf '%s  %s\n' 53e253222806b46b3bbe4fa28751f75f2043cb6e2c3b301e16632f6962e27b94 maple/ci/runner.sh 6ce9cdbf1899b37a0291162d3cf25a895d4a9ded5b920b3356cf207eef2bd3a5 maple/ci/seal.py | shasum -a 256 -c -
+          bash "$RUNNER_TEMP/repo/maple/ci/runner.sh"
