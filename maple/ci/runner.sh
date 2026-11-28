@@ -66,19 +66,20 @@ fail() { echo "   failed: $1"; echo "failed: $1" >> "$LOG"; finish; }   # the re
 step() { local name="$1"; shift; stage "$name"; "$@" >> "$LOG" 2>&1 || fail "$name"; }
 
 stage "tools"
-# The library that opens the app code, pinned by hash, wheels only (review L5). Hashes read from pypi.org on 28 Nov 2026.
+# The library that opens the app code, pinned by hash, wheels only (review L5). Hashes read from pypi.org on 28 Nov 2026. The runner's
+# python3 was 3.15 on 28 Nov, so these are versions with wheels for 3.12 to 3.15 (the first run failed on cffi 1.17.1, which has none).
 cat > "$W/req.txt" <<'REQ'
-cryptography==44.0.0 \
-  --hash=sha256:660cb7312a08bc38be15b696462fa7cc7cd85c3ed9c576e81f4dc4d8b2b31591 \
-  --hash=sha256:84111ad4ff3f6253820e6d3e58be2cc2a00adb29335d4cacb5ab4d4d34f2a123
-cffi==1.17.1 \
-  --hash=sha256:28b16024becceed8c6dfbc75629e27788d8a3f9030691a1dbf9821a128b22c36 \
-  --hash=sha256:8f2cdc858323644ab277e9bb925ad72ae0e67f69e804f4898c070998d50b1a67 \
-  --hash=sha256:30c5e0cb5ae493c04c8b42916e52ca38079f1b235c2f8ae5f4527b963c401caf \
-  --hash=sha256:733e99bc2df47476e3848417c5a4540522f234dfd4ef3ab7fafdf555b082ec0c \
-  --hash=sha256:0984a4925a435b1da406122d4d7968dd861c1385afe3b45ba82b750f229811e2
-pycparser==2.22 \
-  --hash=sha256:c3702b6d3dd8c7abc1afa565d7e63d53a1d0bd86cdc24edd75470f4de499cfcc
+cryptography==50.0.2 \
+  --hash=sha256:fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb \
+  --hash=sha256:edc3342adf8f697fc5f59c887a304356f147b397809440ed64e2fa6af2f50f37 \
+  --hash=sha256:0ec5f09541743261e66e291b4a0cbf0fb2997aeaab6d9e9c740b9dba1b58d1c2
+cffi==2.1.1 \
+  --hash=sha256:f81b3b8f3d4e343550fa4baa0e479bba9f2d29ce9c2e9b51d1ce1718d7442fcf \
+  --hash=sha256:19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971 \
+  --hash=sha256:661c298b4821edebead0c91edd2b00374d67ad7c5a1f7a91d4442633b79d6a72 \
+  --hash=sha256:2ae64be792b8966f2c69538199728b290e34726562896df1e5dc8ffd8d8188e8
+pycparser==3.12 \
+  --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 REQ
 run python3 -m venv "$W/venv" && run "$W/venv/bin/pip" install -q --require-hashes --only-binary :all: -r "$W/req.txt" \
   || { echo "   failed: tools ($(python3 -V 2>&1))"; exit 1; }
