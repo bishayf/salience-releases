@@ -46,6 +46,7 @@ finish() {
   stage "seal the log and the tour for the cloud session"
   echo "result: $RESULT" >> "$LOG"
   [ -d "$W/src/apps/studying/App/build/tour" ] && cp -R "$W/src/apps/studying/App/build/tour" "$W/out/tour" 2>/dev/null
+  [ -d "$W/src/apps/studying/App/build/sandbox" ] && cp -R "$W/src/apps/studying/App/build/sandbox" "$W/out/sandbox" 2>/dev/null
   tar -C "$W" -czf "$W/out.tgz" out 2>/dev/null
   # GitHub refuses a file over 100 MB, so a large tour keeps its text and drops its pictures (review L3)
   if [ "$(stat -f%z "$W/out.tgz" 2>/dev/null || echo 0)" -gt 90000000 ]; then
@@ -125,6 +126,9 @@ step "build Studying.app, ad hoc signed, no feed" env -u STUDYING_SIGN_ID -u STU
 step "the app starts and shows its window" apps/studying/App/smoke.sh apps/studying/App/build/Studying.app
 stage "the screenshot tour, then 45 seconds still on each of seven screens (checked below)"
 run apps/studying/App/tour.sh apps/studying/App/build/Studying.app apps/studying/App/build/tour 45
+stage "the release sandbox: a clean profile, each card in apps/studying/sandbox/cards.txt answered right and wrong, picture and boxes"
+HAS_SANDBOX=0; [ -x apps/studying/App/sandbox.sh ] && HAS_SANDBOX=1   # a commit from before the sandbox is built as it was
+[ $HAS_SANDBOX = 1 ] && run apps/studying/App/sandbox.sh apps/studying/App/build/Studying.app apps/studying/App/build/sandbox apps/studying/sandbox/cards.txt
 step "updates install, a changed or wrongly signed update is refused (throwaway keys)" apps/studying/App/update-test.sh apps/studying/App/build/Studying.app apps/studying/App/build/update-test
 SPARKLE="$(cd apps/studying/App && swift build -c release --arch arm64 --disable-keychain --show-bin-path 2>>"$LOG")/Sparkle.framework"
 step "the zip holds no question data, key file or secret" apps/studying/App/scan-zip.sh apps/studying/App/build/Studying.zip "$SPARKLE"
@@ -136,6 +140,11 @@ for f in tour.end idle.end save/save.end; do
   echo "tour $f: $v" >> "$LOG"   # its text can name app content, so only ok or failed is public (review L1)
   [ "$v" = ok ] && echo "tour $f: ok" || fail "tour $f"
 done
+if [ $HAS_SANDBOX = 1 ]; then
+  v="$(cat apps/studying/App/build/sandbox/tour.end 2>/dev/null || echo missing)"
+  echo "sandbox tour.end: $v" >> "$LOG"
+  [ "$v" = ok ] && echo "sandbox tour.end: ok" || fail "sandbox tour.end"
+fi
 
 stage "put the unsigned zip in this repo"
 cp apps/studying/App/build/Studying.zip "$W/x/maple/Studying-$N-unsigned.zip" 2>/dev/null || { mkdir -p "$W/x/maple" && cp apps/studying/App/build/Studying.zip "$W/x/maple/Studying-$N-unsigned.zip"; }

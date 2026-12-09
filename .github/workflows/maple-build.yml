@@ -41,5 +41,5 @@ jobs:
           # The run's token can write maple/ci/ on main but never this file, so this file pins what runs (28 Nov review M1).
           # After a change to runner.sh or seal.py, put their new SHA-256 here in the same pull request.
           cd "$RUNNER_TEMP/repo"
-          printf '%s  %s\n' 66f931ec87e19081ed6f29def3e21f826778c66d0f73893f4d78ad88821ac9f1 maple/ci/runner.sh 6ce9cdbf1899b37a0291162d3cf25a895d4a9ded5b920b3356cf207eef2bd3a5 maple/ci/seal.py | shasum -a 256 -c -
+          printf '%s  %s\n' 37427af4c40a4c602bff21fc405cee35101ece194fcd91b5736073aef7f62b18 maple/ci/runner.sh 6ce9cdbf1899b37a0291162d3cf25a895d4a9ded5b920b3356cf207eef2bd3a5 maple/ci/seal.py | shasum -a 256 -c -
           bash "$RUNNER_TEMP/repo/maple/ci/runner.sh"
