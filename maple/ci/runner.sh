@@ -107,6 +107,10 @@ step "open the app code" "$PY" "$HERE/seal.py" open "$W/runner.key" "$W/source.s
 rm -f "$W/runner.key"
 step "unpack it" tar -C "$W" -xf "$W/source.tar" commits.pack studying.tgz
 mkdir -p "$W/src"
+# the release sandbox's real content, when the cloud session sent it: the public pack's data, the card list and the board boxes
+if tar -tf "$W/source.tar" | grep -qx pack.tgz; then
+  step "unpack the sandbox's pack" bash -c "tar -C '$W' -xf '$W/source.tar' pack.tgz && mkdir -p '$W/pack' && tar -C '$W/pack' -xzf '$W/pack.tgz'"
+fi
 step "the commits (no files) for the build number" bash -c "cd '$W/src' && git init -q && git index-pack --stdin < '$W/commits.pack' >/dev/null \
   && git update-ref refs/heads/main '$WANT' && git symbolic-ref HEAD refs/heads/main && test \"\$(git rev-parse HEAD)\" = '$WANT' \
   && test \"\$(git rev-parse --is-shallow-repository)\" = false && git rev-list --count HEAD >/dev/null"
@@ -128,7 +132,9 @@ stage "the screenshot tour, then 45 seconds still on each of seven screens (chec
 run apps/studying/App/tour.sh apps/studying/App/build/Studying.app apps/studying/App/build/tour 45
 stage "the release sandbox: a clean profile, each card in apps/studying/sandbox/cards.txt answered right and wrong, picture and boxes"
 HAS_SANDBOX=0; [ -x apps/studying/App/sandbox.sh ] && HAS_SANDBOX=1   # a commit from before the sandbox is built as it was
-[ $HAS_SANDBOX = 1 ] && run apps/studying/App/sandbox.sh apps/studying/App/build/Studying.app apps/studying/App/build/sandbox apps/studying/sandbox/cards.txt
+SB_CARDS=apps/studying/sandbox/cards.txt; SB_DATA=""
+[ -d "$W/pack/data" ] && SB_CARDS="$W/pack/cards.txt" && SB_DATA="$W/pack/data"
+[ $HAS_SANDBOX = 1 ] && run apps/studying/App/sandbox.sh apps/studying/App/build/Studying.app apps/studying/App/build/sandbox "$SB_CARDS" $SB_DATA
 step "updates install, a changed or wrongly signed update is refused (throwaway keys)" apps/studying/App/update-test.sh apps/studying/App/build/Studying.app apps/studying/App/build/update-test
 SPARKLE="$(cd apps/studying/App && swift build -c release --arch arm64 --disable-keychain --show-bin-path 2>>"$LOG")/Sparkle.framework"
 step "the zip holds no question data, key file or secret" apps/studying/App/scan-zip.sh apps/studying/App/build/Studying.zip "$SPARKLE"
