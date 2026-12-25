@@ -123,6 +123,16 @@ XC="$(ls -d /Applications/Xcode_16.4.app 2>/dev/null || ls -d /Applications/Xcod
 echo "Xcode: $(basename "$XC")"   # codemagic.yaml pins 16.4: below Xcode 26, so the app keeps its designed look
 step "select Xcode" sudo xcode-select -s "$XC/Contents/Developer"
 export STUDYING_SWIFT_FLAGS=--disable-keychain
+# The sandbox's own real-data tests (Sandbox*Tests) read their input from these variables and skip when it is absent. When the cloud session sent a
+# pack, point them at it (sealed like the app code, never printed; the tests write counts and ids only), so the official build proves them and none skips.
+if [ -d "$W/pack/data" ]; then
+  export SIB_PACK="$W/pack/data" SIB_OUT="$W/sib-out.json"
+  [ -d "$W/pack/data/pt-private/cmt" ] && export CMT_DIR="$W/pack/data/pt-private/cmt" CMT_WHOLE="$W/pack/data/pt-private/cmt"
+  [ -f "$W/pack/data/pt-private/passtoronto/bank-passtoronto.json" ] && export PT_BANK="$W/pack/data/pt-private/passtoronto/bank-passtoronto.json" PT_READ_OUT="$W/pt-read-out.json" PICK_OUT="$W/pick-out.json"
+  [ -f "$W/pack/data/test-env/ordering-config.json" ] && export PICK_CONFIG="$W/pack/data/test-env/ordering-config.json"
+  [ -f "$W/pack/data/test-env/pm-concept-map.json" ] && export PICK_MAP="$W/pack/data/test-env/pm-concept-map.json"
+  [ -f "$W/pack/data/test-env/hearted-ids.json" ] && export HEART_FILE="$W/pack/data/test-env/hearted-ids.json"
+fi
 step "the data layer's tests" bash -c "cd apps/studying/Core && swift test"
 step "fetch Sparkle and check it is the pinned commit" bash -c "cd apps/studying/App && swift package resolve --disable-keychain \
   && grep -q '\"revision\" : \"eef1a539a373c1f1a320624b1130fc5de7b2e100\"' Package.resolved"
